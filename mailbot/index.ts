@@ -37,7 +37,7 @@ const telegram: TelegramSender = {
 };
 
 const smtp = createSmtpServer({
-  mailDomain: config.mailDomain,
+  allowedRecipients: config.allowedRecipients,
   onMail: (mail) =>
     deliverInbound(
       { telegram, store, ownerChatIds: config.ownerChatIds, textLimit: config.textLimit },

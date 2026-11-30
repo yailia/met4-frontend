@@ -58,20 +58,22 @@ export function buildInbound(parsed: ParsedLike, envelope: EnvelopeLike): Inboun
 }
 
 export interface SmtpDeps {
-  mailDomain: string;
+  allowedRecipients: string[];
   onMail: (mail: InboundMail) => Promise<void>;
   maxBytes?: number;
 }
 
 export function createSmtpServer(deps: SmtpDeps): SmtpServerHandle {
-  const suffix = `@${deps.mailDomain.toLowerCase()}`;
+  const allowed = new Set(deps.allowedRecipients.map((a) => a.trim().toLowerCase()));
   const server = new SMTPServer({
     authOptional: true,
     disabledCommands: ['AUTH', 'STARTTLS'],
     size: deps.maxBytes ?? 15 * 1024 * 1024,
     onRcptTo(address: { address: string }, _session: unknown, cb: (err?: Error) => void) {
-      if (address.address.toLowerCase().endsWith(suffix)) return cb();
-      return cb(new Error('550 Relaying denied'));
+      if (allowed.has(address.address.trim().toLowerCase())) return cb();
+      const err = new Error('No such user') as Error & { responseCode: number };
+      err.responseCode = 550;
+      return cb(err);
     },
     onData(
       stream: NodeJS.ReadableStream,

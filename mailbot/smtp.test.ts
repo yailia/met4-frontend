@@ -85,7 +85,7 @@ describe('createSmtpServer (integration)', () => {
     const gotMail = new Promise<void>((r) => (resolveMail = r));
 
     const server = createSmtpServer({
-      mailDomain: 'met4.ru',
+      allowedRecipients: ['hello@met4.ru'],
       onMail: async (m) => {
         delivered = m;
         resolveMail();
@@ -123,8 +123,13 @@ describe('createSmtpServer (integration)', () => {
     }
   });
 
-  it('rejects a recipient outside the domain', async () => {
-    const server = createSmtpServer({ mailDomain: 'met4.ru', onMail: async () => {} });
+  it.each([
+    ['stranger@other.com', /^550/],
+    ['random@met4.ru', /^550/],
+    ['info@met4.ru', /^550/],
+    ['HELLO@MET4.RU', /^250/],
+  ])('RCPT TO %s', async (rcpt, expected) => {
+    const server = createSmtpServer({ allowedRecipients: ['hello@met4.ru'], onMail: async () => {} });
     const port = await new Promise<number>((res) => {
       server.listen(0, '127.0.0.1', () =>
         res(((server as unknown as { server: net.Server }).server.address() as net.AddressInfo).port)
@@ -137,8 +142,8 @@ describe('createSmtpServer (integration)', () => {
       expect(await c.read()).toMatch(/^250/);
       c.write('MAIL FROM:<sender@outside.com>');
       expect(await c.read()).toMatch(/^250/);
-      c.write('RCPT TO:<stranger@other.com>');
-      expect(await c.read()).toMatch(/^550/);
+      c.write(`RCPT TO:<${rcpt}>`);
+      expect(await c.read()).toMatch(expected);
       c.end();
     } finally {
       await new Promise<void>((res) => server.close(() => res()));

@@ -39,6 +39,7 @@ services:
       - TELEGRAM_PROXY=${TELEGRAM_PROXY}
       - MAIL_DOMAIN=met4.ru
       - FROM_EMAIL=hello@met4.ru
+      - ALLOWED_RECIPIENTS=${ALLOWED_RECIPIENTS:-hello@met4.ru}
       - DB_PATH=/data/mailbot.sqlite
       - SMTP_PORT=2525
       - HTTP_PORT=3002

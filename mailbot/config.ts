@@ -7,6 +7,7 @@ export interface Config {
   fromEmail: string;
   fromName: string;
   fromAddresses: string[];
+  allowedRecipients: string[];
   internalToken: string;
   smtpPort: number;
   httpPort: number;
@@ -41,6 +42,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     .map((s) => s.trim())
     .filter(Boolean);
 
+  const allowedRecipients = (env.ALLOWED_RECIPIENTS || `hello@${mailDomain}`)
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+
   return {
     botToken,
     ownerChatIds: parseChatIds(env.OWNER_CHAT_IDS || '152579925'),
@@ -50,6 +56,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     fromEmail,
     fromName: env.FROM_NAME || 'МЭТЧ',
     fromAddresses,
+    allowedRecipients,
     internalToken,
     smtpPort: Number(env.SMTP_PORT) || 2525,
     httpPort: Number(env.HTTP_PORT) || 3002,
