@@ -32,6 +32,33 @@ export interface IncomingReply {
 
 const HTML = { parse_mode: 'HTML' } as const;
 
+// Route an inbound email: spam goes to quarantine silently, the rest to Telegram.
+export async function handleInbound(
+  deps: DeliverDeps,
+  mail: InboundMail,
+  verdict: { spam: boolean; reason: string }
+): Promise<void> {
+  if (verdict.spam) {
+    await deps.store.quarantine(mail, verdict.reason);
+    return;
+  }
+  await deliverInbound(deps, mail);
+}
+
+// Owner pressed "deliver" on a quarantined email.
+export async function releaseQuarantined(
+  deps: DeliverDeps,
+  senderId: number | undefined,
+  id: number
+): Promise<string> {
+  if (!isOwner(senderId, deps.ownerChatIds)) return 'вы не владелец';
+  const item = await deps.store.getQuarantined(id);
+  if (!item) return `#${id} не найдено`;
+  await deliverInbound(deps, item.mail);
+  await deps.store.markReleased(id);
+  return `#${id} доставлено`;
+}
+
 // Deliver an inbound email to every owner chat and remember each thread so a
 // Telegram reply can be routed back to the original sender.
 export async function deliverInbound(deps: DeliverDeps, mail: InboundMail): Promise<void> {

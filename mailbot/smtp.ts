@@ -1,6 +1,7 @@
 import { SMTPServer } from 'smtp-server';
 import { simpleParser } from 'mailparser';
 import type { InboundMail } from './types.js';
+import { CLEAN, type Verdict } from './filter.js';
 
 export interface SmtpServerHandle {
   listen(port: number, host?: string, cb?: () => void): void;
@@ -57,10 +58,35 @@ export function buildInbound(parsed: ParsedLike, envelope: EnvelopeLike): Inboun
   };
 }
 
+export interface SessionInfo {
+  remoteAddress: string;
+  helo: string;
+  sender: string;
+}
+
 export interface SmtpDeps {
   allowedRecipients: string[];
-  onMail: (mail: InboundMail) => Promise<void>;
+  onMail: (mail: InboundMail, verdict: Verdict) => Promise<void>;
+  // Return a rejection reason to drop the connection before any data, or null.
+  checkConnect?: (remoteAddress: string) => Promise<string | null>;
+  // Classify the full raw message (SPF/DKIM/DMARC etc).
+  verify?: (raw: Buffer, session: SessionInfo) => Promise<Verdict>;
   maxBytes?: number;
+}
+
+function readAll(stream: NodeJS.ReadableStream): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    stream.on('data', (c: Buffer) => chunks.push(c));
+    stream.on('end', () => resolve(Buffer.concat(chunks)));
+    stream.on('error', reject);
+  });
+}
+
+function smtpError(code: number, message: string): Error {
+  const err = new Error(message) as Error & { responseCode: number };
+  err.responseCode = code;
+  return err;
 }
 
 export function createSmtpServer(deps: SmtpDeps): SmtpServerHandle {
@@ -69,20 +95,41 @@ export function createSmtpServer(deps: SmtpDeps): SmtpServerHandle {
     authOptional: true,
     disabledCommands: ['AUTH', 'STARTTLS'],
     size: deps.maxBytes ?? 15 * 1024 * 1024,
+    onConnect(session: { remoteAddress: string }, cb: (err?: Error) => void) {
+      if (!deps.checkConnect) return cb();
+      deps.checkConnect(session.remoteAddress).then(
+        (reason) => {
+          if (!reason) return cb();
+          console.log(`[smtp] reject ${session.remoteAddress}: ${reason}`);
+          cb(smtpError(554, `Rejected: ${reason}`));
+        },
+        () => cb()
+      );
+    },
     onRcptTo(address: { address: string }, _session: unknown, cb: (err?: Error) => void) {
       if (allowed.has(address.address.trim().toLowerCase())) return cb();
-      const err = new Error('No such user') as Error & { responseCode: number };
-      err.responseCode = 550;
-      return cb(err);
+      return cb(smtpError(550, 'No such user'));
     },
     onData(
       stream: NodeJS.ReadableStream,
-      session: { envelope: EnvelopeLike },
+      session: { envelope: EnvelopeLike; remoteAddress: string; hostNameAppearsAs?: string },
       cb: (err?: Error) => void
     ) {
-      simpleParser(stream)
-        .then(async (parsed: ParsedLike) => {
-          await deps.onMail(buildInbound(parsed, session.envelope));
+      readAll(stream)
+        .then(async (raw) => {
+          const parsed: ParsedLike = await simpleParser(raw);
+          const mail = buildInbound(parsed, session.envelope);
+          const verdict = deps.verify
+            ? await deps.verify(raw, {
+                remoteAddress: session.remoteAddress,
+                helo: session.hostNameAppearsAs ?? '',
+                sender: session.envelope.mailFrom ? session.envelope.mailFrom.address ?? '' : '',
+              })
+            : CLEAN;
+          console.log(
+            `[smtp] ${session.remoteAddress} ${mail.fromAddress} → ${mail.to}: ${verdict.spam ? `SPAM (${verdict.reason})` : 'ok'}`
+          );
+          await deps.onMail(mail, verdict);
           cb();
         })
         .catch((err: Error) => {

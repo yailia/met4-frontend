@@ -1,4 +1,4 @@
-import type { InboundMail, Lead } from './types.js';
+import type { InboundMail, Lead, QuarantineItem } from './types.js';
 
 // Telegram HTML parse mode only needs &, <, > escaped.
 export function escapeHtml(s: string): string {
@@ -49,3 +49,26 @@ export function formatLead(lead: Lead): string {
   );
   return [`📝 <b>Новая заявка</b> — ${escapeHtml(lead.type)}`, '', ...rows].join('\n');
 }
+
+export function formatQuarantineList(items: QuarantineItem[]): string {
+  if (items.length === 0) return '🗑 Карантин пуст.';
+  const rows = items.map((q) =>
+    [
+      `<b>#${q.id}</b> ${escapeHtml(truncate(q.mail.fromAddress || q.mail.from, 40))}`,
+      `   ${escapeHtml(truncate(q.mail.subject || '(без темы)', 60))}`,
+      `   <i>${escapeHtml(q.reason)}</i>`,
+    ].join('\n')
+  );
+  return [
+    `🗑 <b>Карантин</b> (последние ${items.length})`,
+    '',
+    ...rows,
+    '',
+    'Кнопка — доставить письмо как обычное.',
+  ].join('\n');
+}
+
+export function formatDigest(count: number): string {
+  return `🗑 За сутки в карантин попало писем: <b>${count}</b>.\n/spam — посмотреть.`;
+}
+

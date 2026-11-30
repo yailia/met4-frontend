@@ -19,3 +19,10 @@ export interface Lead {
   type: string;
   fields: Record<string, string>;
 }
+
+export interface QuarantineItem {
+  id: number;
+  reason: string;
+  createdAt: number;
+  mail: InboundMail;
+}

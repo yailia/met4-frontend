@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createClient, type Client } from '@libsql/client';
 import { initDbOn } from './db.js';
 import { createStore, type Store } from './store.js';
-import { deliverInbound, deliverLead, handleReply, type TelegramSender } from './core.js';
+import { deliverInbound, deliverLead, handleInbound, handleReply, releaseQuarantined, type TelegramSender } from './core.js';
 import type { Mailer } from './mailer.js';
 import type { InboundMail } from './types.js';
 
@@ -120,5 +120,49 @@ describe('handleReply', () => {
       { senderId: 42, chatId: 1, text: 'y', replyToMessageId: 5 }
     );
     expect(out).toContain('boom');
+  });
+});
+
+describe('handleInbound / quarantine', () => {
+  it('delivers clean mail to Telegram', async () => {
+    const telegram = fakeTelegram();
+    await handleInbound({ telegram, store, ownerChatIds: [1], textLimit: 3000 }, mail, { spam: false, reason: '' });
+    expect(telegram.sent).toHaveLength(1);
+    expect(await store.listQuarantine(10)).toHaveLength(0);
+  });
+
+  it('quarantines spam silently', async () => {
+    const telegram = fakeTelegram();
+    await handleInbound({ telegram, store, ownerChatIds: [1], textLimit: 3000 }, mail, { spam: true, reason: 'SPF fail' });
+    expect(telegram.sent).toHaveLength(0);
+    const q = await store.listQuarantine(10);
+    expect(q).toHaveLength(1);
+    expect(q[0].reason).toBe('SPF fail');
+    expect(q[0].mail).toEqual(mail);
+    expect(await store.countQuarantinedSince(0)).toBe(1);
+  });
+
+  it('releases a quarantined mail to owners and hides it from the list', async () => {
+    const telegram = fakeTelegram();
+    const deps = { telegram, store, ownerChatIds: [42], textLimit: 3000 };
+    const id = await store.quarantine(mail, 'x');
+
+    expect(await releaseQuarantined(deps, 999, id)).toBe('вы не владелец');
+    expect(telegram.sent).toHaveLength(0);
+
+    expect(await releaseQuarantined(deps, 42, id)).toContain('доставлено');
+    expect(telegram.sent).toHaveLength(1);
+    expect(telegram.sent[0].text).toContain('Вопрос');
+    expect(await store.listQuarantine(10)).toHaveLength(0);
+    // released mail becomes a normal thread so reply works
+    expect((await store.getThread(42, 1001))?.fromEmail).toBe('client@example.com');
+
+    expect(await releaseQuarantined(deps, 42, 9999)).toContain('не найдено');
+  });
+
+  it('prunes old items', async () => {
+    await store.quarantine(mail, 'x');
+    await store.pruneQuarantine(Date.now() + 1000);
+    expect(await store.countQuarantinedSince(0)).toBe(0);
   });
 });

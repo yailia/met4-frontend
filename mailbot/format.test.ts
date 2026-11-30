@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { escapeHtml, truncate, replySubject, formatInbound, formatLead } from './format.js';
+import { escapeHtml, truncate, replySubject, formatInbound, formatLead, formatQuarantineList, formatDigest } from './format.js';
 
 describe('escapeHtml', () => {
   it('escapes angle brackets and ampersands', () => {
@@ -69,5 +69,28 @@ describe('formatLead', () => {
     expect(out).toContain('contact');
     expect(out).toContain('Имя:</b> Иван');
     expect(out).toContain('Email:</b> i@e.com');
+  });
+});
+
+describe('quarantine formatting', () => {
+  it('lists items escaped with ids and reasons', () => {
+    const out = formatQuarantineList([
+      {
+        id: 7,
+        reason: 'SPF fail',
+        createdAt: 0,
+        mail: { from: 'x', fromAddress: 'a<b>@x.com', to: 'hello@met4.ru', subject: 'Заказы', text: '', attachmentCount: 0, messageId: null },
+      },
+    ]);
+    expect(out).toContain('#7');
+    expect(out).toContain('a&lt;b&gt;@x.com');
+    expect(out).toContain('SPF fail');
+  });
+  it('says empty', () => {
+    expect(formatQuarantineList([])).toContain('пуст');
+  });
+  it('digest mentions count and /spam', () => {
+    expect(formatDigest(5)).toContain('5');
+    expect(formatDigest(5)).toContain('/spam');
   });
 });

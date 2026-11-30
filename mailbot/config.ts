@@ -8,6 +8,9 @@ export interface Config {
   fromName: string;
   fromAddresses: string[];
   allowedRecipients: string[];
+  spamFilter: boolean;
+  dnsblZones: string[];
+  mtaHostname: string;
   internalToken: string;
   smtpPort: number;
   httpPort: number;
@@ -57,6 +60,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     fromName: env.FROM_NAME || 'МЭТЧ',
     fromAddresses,
     allowedRecipients,
+    spamFilter: env.SPAM_FILTER !== 'off',
+    dnsblZones: (env.DNSBL_ZONES || 'zen.spamhaus.org,psbl.surriel.com')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+    mtaHostname: env.MTA_HOSTNAME || `mail.${mailDomain}`,
     internalToken,
     smtpPort: Number(env.SMTP_PORT) || 2525,
     httpPort: Number(env.HTTP_PORT) || 3002,

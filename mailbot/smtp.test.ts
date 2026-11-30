@@ -150,3 +150,71 @@ describe('createSmtpServer (integration)', () => {
     }
   });
 });
+
+describe('createSmtpServer filters', () => {
+  async function start(deps: Parameters<typeof createSmtpServer>[0]) {
+    const server = createSmtpServer(deps);
+    const port = await new Promise<number>((res) => {
+      server.listen(0, '127.0.0.1', () =>
+        res(((server as unknown as { server: net.Server }).server.address() as net.AddressInfo).port)
+      );
+    });
+    return { server, port };
+  }
+
+  it('rejects the connection when checkConnect returns a reason', async () => {
+    const { server, port } = await start({
+      allowedRecipients: ['hello@met4.ru'],
+      onMail: async () => {},
+      checkConnect: async () => 'listed in zen',
+    });
+    try {
+      const c = smtpClient(port);
+      expect(await c.read()).toMatch(/^554/);
+      c.end();
+    } finally {
+      await new Promise<void>((res) => server.close(() => res()));
+    }
+  });
+
+  it('passes raw message, session and verdict through', async () => {
+    let got: { verdict?: unknown; raw?: string; helo?: string; sender?: string } = {};
+    let done!: () => void;
+    const delivered = new Promise<void>((r) => (done = r));
+    const { server, port } = await start({
+      allowedRecipients: ['hello@met4.ru'],
+      verify: async (raw, s) => {
+        got.raw = raw.toString();
+        got.helo = s.helo;
+        got.sender = s.sender;
+        return { spam: true, reason: 'SPF fail' };
+      },
+      onMail: async (_m, verdict) => {
+        got.verdict = verdict;
+        done();
+      },
+    });
+    try {
+      const c = smtpClient(port);
+      expect(await c.read()).toMatch(/^220/);
+      c.write('EHLO mx.outside.com');
+      expect(await c.read()).toMatch(/^250/);
+      c.write('MAIL FROM:<sender@outside.com>');
+      expect(await c.read()).toMatch(/^250/);
+      c.write('RCPT TO:<hello@met4.ru>');
+      expect(await c.read()).toMatch(/^250/);
+      c.write('DATA');
+      expect(await c.read()).toMatch(/^354/);
+      c.write('Subject: S\r\n\r\nBody\r\n.');
+      expect(await c.read()).toMatch(/^250/);
+      c.end();
+      await delivered;
+      expect(got.verdict).toEqual({ spam: true, reason: 'SPF fail' });
+      expect(got.raw).toContain('Subject: S');
+      expect(got.helo).toBe('mx.outside.com');
+      expect(got.sender).toBe('sender@outside.com');
+    } finally {
+      await new Promise<void>((res) => server.close(() => res()));
+    }
+  });
+});
